@@ -74,7 +74,7 @@ Add the entries from [config/templates/crontab](config/templates/crontab) to the
 * TLS 1.2/1.3 only, HTTP/2, HSTS
 * unknown hosts / direct ip requests are rejected (`00-default.conf`)
 * `X-Forwarded-For` is set to the real client ip, spoofed values are dropped
-* rate limit per client ip: 20 req/s, burst 100, max. 50 connections – adjust `limit_req_zone` in [config/nginx/nginx.conf](config/nginx/nginx.conf) and `limit_req` / `limit_conn` in the domain templates if needed
+* rate limit per client ip: 20 req/s, burst 300, max. 100 connections (HTTP/2: every open stream counts) – adjust `limit_req_zone` in [config/nginx/nginx.conf](config/nginx/nginx.conf) and `limit_req` / `limit_conn` in the domain templates if needed
 * optional per-entry snippets (root and folder entries): `host[/folder];forward;snippet` in PROXY_DOMAINS inlines `config/templates/snippets/<snippet>.conf` – `nextcloud` hides the version (`status.php`, `ocs/.../cloud/capabilities`) from requests without Nextcloud client user agent, cookie or login (404)
 * the proxy container runs read-only, without docker socket and with reduced capabilities
 * certificates (`config/letsencrypt/`) and generated domain configs are excluded from git
@@ -86,3 +86,40 @@ NGINX logs to stdout, the docker log is rotated (5 x 10 MB):
 ```bash
 $ docker compose logs -f proxy
 ```
+
+### security log (JSON)
+
+In addition every request is written as one JSON line to `log/access.json` (`NGINX_LOGS`, format `sec_json` in [nginx.conf](config/nginx/nginx.conf)): time with offset, client ip, vhost, method, uri, status, response times, upstream, rate-limit status (`limit_req`), TLS version and `request_id`. The request id is also sent to the backends as `X-Request-ID`, so an app can log the same id.
+
+```bash
+$ tail -1 log/access.json | jq .
+```
+
+The file is read by **fail2ban** on the host and by **seclog** (security view of the dashboard). Keep the field order of `sec_json`: the fail2ban filters depend on it. The query string is part of `uri` and may contain tokens – the file is kept for 14 days only (logrotate).
+
+### host setup: fail2ban, logrotate, status export (Debian)
+
+[host/debian/](host/debian/) contains everything for the host (security logging, phase 1):
+
+| file | installed to | purpose |
+|------|--------------|---------|
+| `fail2ban/filter.d/nginx-sec-auth.conf` | `/etc/fail2ban/filter.d/` | failed logins: `POST` on login paths with 401/403, dashboard password check |
+| `fail2ban/filter.d/nginx-sec-scan.conf` | `/etc/fail2ban/filter.d/` | scanner paths (`/.env`, `/.git`, `wp-login.php` ...) and 444 |
+| `fail2ban/jail.d/seclog.local` | `/etc/fail2ban/jail.d/` | jails `nginx-sec-auth`, `nginx-sec-scan`, `sshd`, `recidive`, `nextcloud` (disabled) |
+| `fail2ban/is-own-wan-ip.sh` | `/etc/fail2ban/` | `ignorecommand`: never ban the own (dynamic) WAN ip (hairpin NAT) |
+| `logrotate.d/proxy-seclog` | `/etc/logrotate.d/` | daily, 14 days, `USR1` to the proxy container |
+| `sbin/seclog-f2b-status` + `systemd/*` | `/usr/local/sbin/`, `/etc/systemd/system/` | timer: writes the jail status every minute to `/var/log/seclog/host/f2b-status.json` (shown in the dashboard) |
+
+Rollout:
+
+```bash
+$ sudo host/debian/install.sh /projects/prod/proxy proxy   # group seclog (GID 1500), log dirs, fail2ban, logrotate, timer
+$ ./create && ./start                                       # X-Request-ID in the domain configs, mount log/
+$ tail -1 log/access.json | jq .
+$ host/debian/test-filters.sh                               # filters against the sample: 3 + 3 hits
+$ host/debian/test-filters.sh log/access.json               # filters against the real log
+```
+
+**First week log only:** the jails use `banaction = dummy` – fail2ban counts and lists the ips it *would* ban, but blocks nothing. Check daily with `sudo fail2ban-client status nginx-sec-auth` (or in the dashboard: menu *Security* → *fail2ban*). If no own or family ip shows up, switch to `DOCKER-USER` as described in `seclog.local` (first `bantime = 5m`) and run `sudo fail2ban-client reload`. `install.sh` does not overwrite a changed `seclog.local`, it writes `seclog.local.repo` next to it.
+
+Note: the filters do not anchor on `"ts":"..."` – fail2ban cuts the matched date out of the line before applying `failregex`.

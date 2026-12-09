@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Write the status of all fail2ban jails as JSON for seclog (dashboard Security view).
+
+Usage: seclog-f2b-status /var/log/seclog/host/f2b-status.json
+
+Runs as root from seclog-f2b-status.timer every minute. The file is written atomically
+(temp file + rename) with mode 0640 and group "seclog", so the seclog container (group 1500)
+can read it read-only.
+"""
+import datetime
+import grp
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+GROUP = os.environ.get("SECLOG_GROUP", "seclog")
+
+
+def client(*args):
+    out = subprocess.run(["fail2ban-client", *args], capture_output=True, text=True, timeout=20)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or out.stdout.strip() or f"exit {out.returncode}")
+    return out.stdout
+
+
+def field(text, label):
+    """Value after "<label>:" in the tree output of fail2ban-client status."""
+    m = re.search(r"%s:\s*(.*)$" % re.escape(label), text, re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
+def as_int(value):
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def jail_actions(name):
+    # output: header line ("The jail <name> has the following actions:"), then the action names
+    try:
+        lines = client("get", name, "actions").splitlines()[1:]
+    except RuntimeError:
+        return []
+    names = []
+    for line in lines:
+        for part in line.split(","):
+            part = re.sub(r"^[`|\- ]+", "", part).strip()
+            if part:
+                names.append(part)
+    return names
+
+
+def jail_status(name):
+    text = client("status", name)
+    return {
+        "name": name,
+        "actions": jail_actions(name),
+        "currently_failed": as_int(field(text, "Currently failed")),
+        "total_failed": as_int(field(text, "Total failed")),
+        "currently_banned": as_int(field(text, "Currently banned")),
+        "total_banned": as_int(field(text, "Total banned")),
+        "banned_ips": field(text, "Banned IP list").split(),
+    }
+
+
+def collect():
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    try:
+        jails = [j.strip() for j in field(client("status"), "Jail list").split(",") if j.strip()]
+        return {"v": 1, "updated_at": now, "ok": True, "jails": [jail_status(j) for j in jails]}
+    except Exception as err:  # fail2ban not running: still write a file, the dashboard shows the error
+        return {"v": 1, "updated_at": now, "ok": False, "error": str(err)[:300], "jails": []}
+
+
+def write_atomic(path, data):
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".f2b-status.", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
+        try:
+            os.chown(tmp, 0, grp.getgrnam(GROUP).gr_gid)
+        except (KeyError, PermissionError):
+            pass
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    write_atomic(sys.argv[1], collect())
