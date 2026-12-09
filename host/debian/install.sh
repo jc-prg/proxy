@@ -48,8 +48,15 @@ chmod 2750 /var/log/seclog /var/log/seclog/host /var/log/seclog/apps
 
 step "packages: fail2ban python3-systemd nftables"
 if ! dpkg -s fail2ban python3-systemd nftables >/dev/null 2>&1; then
-  apt-get update -q
-  apt-get install -y -q fail2ban python3-systemd nftables
+  # a broken foreign repository (e.g. an outdated PPA) makes "apt-get update" fail - that must not
+  # stop the installation; only a failed install of the packages below does
+  if ! apt-get update -q; then
+    echo "WARNING: apt-get update reported errors (see above) - trying to install with the available lists"
+  fi
+  if ! apt-get install -y -q fail2ban python3-systemd nftables; then
+    echo "ERROR: could not install fail2ban python3-systemd nftables - fix the apt sources above and run again" >&2
+    exit 1
+  fi
 else
   echo "already installed"
 fi
