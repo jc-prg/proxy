@@ -1,0 +1,15 @@
+# jc://proxy/ - security log of the proxy (read by fail2ban and seclog)
+# "proxy" must be the container name (NGINX_CONTAINER in .env), otherwise nginx keeps
+# writing into the renamed file
+/projects/prod/proxy/log/*.json /projects/prod/proxy/log/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        docker kill -s USR1 proxy >/dev/null 2>&1 || true
+    endscript
+}

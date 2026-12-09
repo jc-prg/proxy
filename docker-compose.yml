@@ -22,6 +22,8 @@ services:
       - ${NGINX_DOMAINS}:/etc/nginx/conf.d:ro
       - ${NGINX_CONFIG}:/etc/nginx/nginx.conf:ro
       - ${NGINX_PAGES:-./config/pages}:/usr/share/nginx/pages:ro
+      # writable: security log access.json (read by fail2ban on the host and by seclog)
+      - ${NGINX_LOGS:-./log}:/var/log/nginx
 
     read_only: true
     tmpfs:

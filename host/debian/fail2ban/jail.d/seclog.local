@@ -1,0 +1,61 @@
+# jc://proxy/ - fail2ban jails for the security logging (concept P1)
+# installed to /etc/fail2ban/jail.d/seclog.local by host/debian/install.sh
+
+[DEFAULT]
+ignoreip  = 127.0.0.1/8 ::1 192.168.1.0/24
+# own (dynamic) WAN ip: LAN devices using public names may appear with it (hairpin NAT)
+ignorecommand = /etc/fail2ban/is-own-wan-ip.sh <ip>
+findtime  = 10m
+bantime   = 1h
+
+# STEP 1 (first week): log only. fail2ban counts and lists "banned" ips, but blocks nothing.
+# Check daily: fail2ban-client status <jail>  (or the fail2ban tab in the dashboard's Security view)
+banaction = dummy
+banaction_allports = dummy
+
+# STEP 2 (after one week without own/family ips): replace the two lines above with
+#   banaction = iptables-multiport[chain="DOCKER-USER"]
+#   banaction_allports = iptables-allports[chain="DOCKER-USER"]
+#   bantime   = 5m
+# and raise bantime later (1h). The proxy publishes its ports via docker, so bans must
+# hit the DOCKER-USER chain. Apply with: fail2ban-client reload
+
+[nginx-sec-auth]
+enabled  = true
+filter   = nginx-sec-auth
+logpath  = /projects/prod/proxy/log/access.json
+backend  = auto
+port     = http,https
+maxretry = 10
+
+[nginx-sec-scan]
+enabled  = true
+filter   = nginx-sec-scan
+logpath  = /projects/prod/proxy/log/access.json
+backend  = auto
+port     = http,https
+maxretry = 3
+bantime  = 24h
+
+[sshd]
+enabled  = true
+# Debian 12: sshd logs to the journal only (needs python3-systemd)
+backend  = systemd
+# sshd is not published via docker - STEP 2: banaction = iptables-multiport (INPUT chain)
+maxretry = 5
+
+[recidive]
+enabled  = true
+bantime  = 1w
+findtime = 1d
+maxretry = 3
+
+[nextcloud]
+# enable when the home Nextcloud writes its log to its own directory (concept doc 03, section 5.2)
+# and trusted_proxies is set (otherwise the proxy ip would be banned)
+enabled  = false
+filter   = nextcloud
+logpath  = /srv/nextcloud/log/nextcloud.log
+backend  = auto
+port     = http,https
+maxretry = 5
