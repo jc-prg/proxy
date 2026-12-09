@@ -15,11 +15,14 @@ table inet seclog {
   set lan4 {
     type ipv4_addr
     flags interval
-    elements = { 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+    # 0.0.0.0/8: DHCP clients without an address (DISCOVER/REQUEST from 0.0.0.0:68 to 67/udp)
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
   }
 
   chain pre {
     type filter hook prerouting priority -150; policy accept;
+    # broadcast/multicast (DHCP, mDNS, SSDP, ...) never comes in from the internet - not logged
+    fib daddr type { broadcast, multicast } return
     ct state new ip saddr != @lan4 tcp dport != { 80, 443 } limit rate 10/minute log prefix "FW-WATCH " level warn
     ct state new ip saddr != @lan4 udp dport != { 53, 123, 5353 } limit rate 10/minute log prefix "FW-WATCH " level warn
   }
