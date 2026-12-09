@@ -97,4 +97,7 @@ def write_atomic(path, data):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    write_atomic(sys.argv[1], collect())
+    status = collect()
+    write_atomic(sys.argv[1], status)
+    # heartbeat for seclog (journal, SyslogIdentifier=seclog-heartbeat in the unit)
+    print("seclog heartbeat: fail2ban %s, %d jails" % ("ok" if status["ok"] else "ERROR", len(status["jails"])))

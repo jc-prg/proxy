@@ -108,7 +108,10 @@ The file is read by **fail2ban** on the host and by **seclog** (security view of
 | `fail2ban/jail.d/seclog.local` | `/etc/fail2ban/jail.d/` | jails `nginx-sec-auth`, `nginx-sec-scan`, `sshd`, `recidive`, `nextcloud` (disabled) |
 | `fail2ban/is-own-wan-ip.sh` | `/etc/fail2ban/` | `ignorecommand`: never ban the own (dynamic) WAN ip (hairpin NAT) |
 | `logrotate.d/proxy-seclog` | `/etc/logrotate.d/` | daily, 14 days, `USR1` to the proxy container |
-| `sbin/seclog-f2b-status` + `systemd/*` | `/usr/local/sbin/`, `/etc/systemd/system/` | timer: writes the jail status every minute to `/var/log/seclog/host/f2b-status.json` (shown in the dashboard) |
+| `sbin/seclog-f2b-status` + `systemd/seclog-f2b-status.*` | `/usr/local/sbin/`, `/etc/systemd/system/` | timer: writes the jail status every minute to `/var/log/seclog/host/f2b-status.json` (dashboard: bans, jails) and a heartbeat line to the journal |
+| `systemd/seclog-journal.service` | `/etc/systemd/system/` | exports sshd (`ssh.service`), sudo, kernel (FW-WATCH) and the heartbeat as JSON lines to `/var/log/seclog/host/host-journal.jsonl`, cursor file `/var/lib/seclog/journal.cursor` (no gaps after a restart) |
+| `nftables/seclog-fw-watch.nft` + `systemd/seclog-fw-watch.service` | `/etc/seclog/`, `/etc/systemd/system/` | FW-WATCH: **logs only** new connections from outside the LAN to ports other than 80/443 (table `inet seclog`, before docker's DNAT). Loaded by its own unit – never via `nftables.service`, whose `flush ruleset` would delete docker's rules |
+| `logrotate.d/seclog` | `/etc/logrotate.d/` | `/var/log/seclog/host/*.jsonl`, `/var/log/seclog/apps/*/*.jsonl` (copytruncate, 14 days) |
 
 Rollout:
 
@@ -118,7 +121,11 @@ $ ./create && ./start                                       # X-Request-ID in th
 $ tail -1 log/access.json | jq .
 $ host/debian/test-filters.sh                               # filters against the sample: 3 + 3 hits
 $ host/debian/test-filters.sh log/access.json               # filters against the real log
+$ tail -2 /var/log/seclog/host/host-journal.jsonl           # a heartbeat every minute
+$ sudo nft list table inet seclog                           # FW-WATCH rules
 ```
+
+`install.sh` also creates `/var/log/seclog/{host,apps}` (`root:seclog`, `2750`) and, on the very first start, sets the journal cursor to the end of the journal (no full journal dump). In the dashboard `.env`: `SECLOG_DIR=/var/log/seclog`, `SECLOG_PROXY_LOGS=/projects/prod/proxy/log`.
 
 **First week log only:** the jails use `banaction = dummy` – fail2ban counts and lists the ips it *would* ban, but blocks nothing. Check daily with `sudo fail2ban-client status nginx-sec-auth` (or in the dashboard: menu *Security* → *fail2ban*). If no own or family ip shows up, switch to `DOCKER-USER` as described in `seclog.local` (first `bantime = 5m`) and run `sudo fail2ban-client reload`. `install.sh` does not overwrite a changed `seclog.local`, it writes `seclog.local.repo` next to it.
 

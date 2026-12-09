@@ -6,7 +6,10 @@
 # - log directory of the proxy (access.json) and /var/log/seclog/host
 # - fail2ban with the jails from fail2ban/jail.d/seclog.local (log only: banaction = dummy)
 # - logrotate for the proxy logs
-# - timer that exports the fail2ban status for the dashboard (seclog-f2b-status)
+# - timer that exports the fail2ban status for the dashboard (seclog-f2b-status), with heartbeat
+# - P2: journal export for seclog (sshd, sudo, kernel FW-WATCH, heartbeat) -> host-journal.jsonl
+# - P2: FW-WATCH nftables table (log only) for connections to unexpected ports
+# - P2: /var/log/seclog/apps for app security logs (one dir per app, see concept doc 07)
 #
 # usage: sudo ./install.sh [PROXY_DIR] [PROXY_CONTAINER]
 #        defaults: /projects/prod/proxy proxy
@@ -38,17 +41,22 @@ chmod 2750 "$PROXY_DIR/log"
 # fail2ban refuses to start a jail whose log file does not exist yet
 [ -e "$PROXY_DIR/log/access.json" ] || install -m 0640 -o root -g seclog /dev/null "$PROXY_DIR/log/access.json"
 
-step "/var/log/seclog/host (root:seclog, 2750)"
-mkdir -p /var/log/seclog/host
-chown root:seclog /var/log/seclog /var/log/seclog/host
-chmod 2750 /var/log/seclog /var/log/seclog/host
+step "/var/log/seclog/{host,apps} (root:seclog, 2750)"
+mkdir -p /var/log/seclog/host /var/log/seclog/apps
+chown root:seclog /var/log/seclog /var/log/seclog/host /var/log/seclog/apps
+chmod 2750 /var/log/seclog /var/log/seclog/host /var/log/seclog/apps
 
-step "packages: fail2ban python3-systemd"
-if ! dpkg -s fail2ban python3-systemd >/dev/null 2>&1; then
+step "packages: fail2ban python3-systemd nftables"
+if ! dpkg -s fail2ban python3-systemd nftables >/dev/null 2>&1; then
   apt-get update -q
-  apt-get install -y -q fail2ban python3-systemd
+  apt-get install -y -q fail2ban python3-systemd nftables
 else
   echo "already installed"
+fi
+# nftables.service loads /etc/nftables.conf, which starts with "flush ruleset" and would delete
+# docker's rules - FW-WATCH is loaded by its own unit instead. Never enable nftables.service here.
+if systemctl is-enabled nftables.service >/dev/null 2>&1; then
+  echo "WARNING: nftables.service is enabled - check that /etc/nftables.conf does not flush docker's rules"
 fi
 
 step "fail2ban filters, jails, ignorecommand"
@@ -71,14 +79,18 @@ rm -f "$new"
 SECLOG_WAN_HOST=nextcloud.jean-claude.de
 CONF
 
-step "logrotate /etc/logrotate.d/proxy-seclog"
+step "logrotate /etc/logrotate.d/proxy-seclog and seclog"
+install -m 0644 "$HERE/logrotate.d/seclog" /etc/logrotate.d/seclog
 sed -e "s#/projects/prod/proxy#$PROXY_DIR#g" -e "s#USR1 proxy #USR1 $PROXY_CONTAINER #" \
   "$HERE/logrotate.d/proxy-seclog" > /etc/logrotate.d/proxy-seclog
 chmod 0644 /etc/logrotate.d/proxy-seclog
 
-step "fail2ban status export (timer every minute)"
+step "fail2ban status export (timer every minute), journal export, FW-WATCH"
 install -m 0755 "$HERE/sbin/seclog-f2b-status" /usr/local/sbin/seclog-f2b-status
-install -m 0644 "$HERE/systemd/seclog-f2b-status.service" "$HERE/systemd/seclog-f2b-status.timer" /etc/systemd/system/
+install -d -m 0755 /etc/seclog
+install -m 0644 "$HERE/nftables/seclog-fw-watch.nft" /etc/seclog/seclog-fw-watch.nft
+install -m 0644 "$HERE/systemd/seclog-f2b-status.service" "$HERE/systemd/seclog-f2b-status.timer" \
+  "$HERE/systemd/seclog-journal.service" "$HERE/systemd/seclog-fw-watch.service" /etc/systemd/system/
 systemctl daemon-reload
 
 step "start / reload fail2ban"
@@ -86,10 +98,21 @@ systemctl enable --now fail2ban
 fail2ban-client reload
 systemctl enable --now seclog-f2b-status.timer
 systemctl start seclog-f2b-status.service
+# no full journal dump on the very first start: begin at the end of the journal
+if [ ! -s /var/lib/seclog/journal.cursor ]; then
+  install -d -m 0700 /var/lib/seclog
+  journalctl -n 0 --show-cursor | awk -F'cursor: ' '/cursor:/{print $2}' > /var/lib/seclog/journal.cursor
+fi
+systemctl enable seclog-journal.service
+systemctl restart seclog-journal.service
+systemctl enable seclog-fw-watch.service
+systemctl restart seclog-fw-watch.service
 
 step "status"
 fail2ban-client status
 ls -l /var/log/seclog/host/
+nft list chain inet seclog pre | grep -c FW-WATCH | xargs -I{} echo "FW-WATCH rules loaded: {}"
+systemctl --no-pager --lines=0 status seclog-journal.service | head -3
 
 cat <<INFO
 
@@ -99,4 +122,5 @@ Done. Next steps:
   - first week: banaction = dummy (log only). Check daily: fail2ban-client status nginx-sec-auth
     (or the fail2ban tab of the dashboard's Security view)
   - then switch to DOCKER-USER in $jail (see the comment there), fail2ban-client reload
+  - P2 check: tail -2 /var/log/seclog/host/host-journal.jsonl  (a heartbeat every minute)
 INFO
