@@ -2,7 +2,7 @@
 #--------------------------------------------
 # jc://proxy/ - check the fail2ban filters against a JSON security log
 #--------------------------------------------
-# usage: ./test-filters.sh                  check test/access.sample.json (expects 3 + 3 hits)
+# usage: ./test-filters.sh                  check test/access.sample.json (expects 5 + 3 hits)
 #        ./test-filters.sh <access.json>    check a real log (prints the hits only)
 #
 # Uses fail2ban-regex from the host, or - if fail2ban is not installed - from a throwaway
@@ -25,7 +25,7 @@ regex() {  # $1 = log file, $2 = filter file
 }
 
 rc=0
-for f in nginx-sec-auth:3 nginx-sec-scan:3; do
+for f in nginx-sec-auth:5 nginx-sec-scan:3; do
   name="${f%%:*}"; expected="${f##*:}"
   out="$(regex "$LOG" "$HERE/fail2ban/filter.d/$name.conf")"
   hits="$(printf '%s\n' "$out" | awk '/^Lines:/{for(i=2;i<=NF;i++) if($i=="matched,") print $(i-1); exit}')"
