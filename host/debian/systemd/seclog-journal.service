@@ -1,0 +1,29 @@
+[Unit]
+Description=Export security-relevant journal entries for seclog (dashboard)
+After=systemd-journald.service
+
+[Service]
+# sshd (Debian: ssh.service; by identifier also with socket activation ssh@.service), sudo, kernel (FW-WATCH lines, filtered by seclog) and the
+# heartbeat of seclog-f2b-status.service (every minute - lets seclog detect a dead export).
+# The cursor file continues after a restart without gaps (systemd >= 242). Without cursor
+# file, -f starts with the last 10 entries (no full journal dump).
+ExecStart=/bin/sh -c 'exec journalctl -f -o json --cursor-file=/var/lib/seclog/journal.cursor \
+  --output-fields=MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_HOSTNAME,_PID,PRIORITY \
+  _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service + SYSLOG_IDENTIFIER=sshd + \
+  SYSLOG_IDENTIFIER=sshd-session + SYSLOG_IDENTIFIER=sudo + \
+  SYSLOG_IDENTIFIER=kernel + SYSLOG_IDENTIFIER=seclog-heartbeat \
+  >> /var/log/seclog/host/host-journal.jsonl'
+Restart=always
+RestartSec=5
+User=root
+StateDirectory=seclog
+UMask=0027
+# hardening
+ProtectSystem=strict
+ReadWritePaths=/var/log/seclog/host /var/lib/seclog
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

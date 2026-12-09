@@ -1,0 +1,13 @@
+[Unit]
+Description=FW-WATCH: log connections from outside to unexpected ports (seclog)
+After=network-pre.target docker.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/seclog/seclog-fw-watch.nft
+ExecStop=/usr/sbin/nft delete table inet seclog
+
+[Install]
+WantedBy=multi-user.target

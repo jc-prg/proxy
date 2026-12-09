@@ -5,6 +5,9 @@ After=fail2ban.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/seclog-f2b-status /var/log/seclog/host/f2b-status.json
+# the script prints one heartbeat line per run - exported by seclog-journal.service,
+# seclog raises "source host silent" when it stops
+SyslogIdentifier=seclog-heartbeat
 # hardening
 ProtectSystem=strict
 ReadWritePaths=/var/log/seclog/host /run/fail2ban

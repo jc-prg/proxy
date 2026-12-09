@@ -1,0 +1,11 @@
+# jc://proxy/ - seclog host exports and app security logs
+# copytruncate: writers keep their file open (journalctl >>, apps)
+/var/log/seclog/host/*.jsonl /var/log/seclog/apps/*/*.jsonl {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
