@@ -110,7 +110,7 @@ The file is read by **fail2ban** on the host and by **seclog** (security view of
 | `logrotate.d/proxy-seclog` | `/etc/logrotate.d/` | daily, 14 days, `USR1` to the proxy container |
 | `sbin/seclog-f2b-status` + `systemd/seclog-f2b-status.*` | `/usr/local/sbin/`, `/etc/systemd/system/` | timer: writes the jail status every minute to `/var/log/seclog/host/f2b-status.json` (dashboard: bans, jails) and a heartbeat line to the journal |
 | `systemd/seclog-journal.service` | `/etc/systemd/system/` | exports sshd (`ssh.service`), sudo, kernel (FW-WATCH) and the heartbeat as JSON lines to `/var/log/seclog/host/host-journal.jsonl`, cursor file `/var/lib/seclog/journal.cursor` (no gaps after a restart) |
-| `nftables/seclog-fw-watch.nft` + `systemd/seclog-fw-watch.service` | `/etc/seclog/`, `/etc/systemd/system/` | FW-WATCH: **logs only** new connections from outside the LAN to ports other than 80/443 (table `inet seclog`, before docker's DNAT). Loaded by its own unit – never via `nftables.service`, whose `flush ruleset` would delete docker's rules |
+| `nftables/seclog-fw-watch.nft` + `systemd/seclog-fw-watch.service` | `/etc/seclog/`, `/etc/systemd/system/` | FW-WATCH: **logs only** new connections from outside the LAN to ports other than 80/443 (TCP: only connection attempts, SYN without ACK – late packets of the server's own outgoing connections are not logged) (table `inet seclog`, before docker's DNAT). Loaded by its own unit – never via `nftables.service`, whose `flush ruleset` would delete docker's rules |
 | `logrotate.d/seclog` | `/etc/logrotate.d/` | `/var/log/seclog/host/*.jsonl`, `/var/log/seclog/apps/*/*.jsonl` (copytruncate, 14 days) |
 
 Rollout:

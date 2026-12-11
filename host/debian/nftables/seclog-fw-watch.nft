@@ -23,7 +23,10 @@ table inet seclog {
     type filter hook prerouting priority -150; policy accept;
     # broadcast/multicast (DHCP, mDNS, SSDP, ...) never comes in from the internet - not logged
     fib daddr type { broadcast, multicast } return
-    ct state new ip saddr != @lan4 tcp dport != { 80, 443 } limit rate 10/minute log prefix "FW-WATCH " level warn
+    # tcp: only real connection attempts (SYN without ACK). Late packets of the server's own
+    # outgoing connections (ACK/FIN/RST from e.g. imap.strato.de to an ephemeral port, after
+    # conntrack forgot the connection) are also "ct state new" but no access from outside.
+    ct state new ip saddr != @lan4 tcp flags & (syn | ack) == syn tcp dport != { 80, 443 } limit rate 10/minute log prefix "FW-WATCH " level warn
     ct state new ip saddr != @lan4 udp dport != { 53, 123, 5353 } limit rate 10/minute log prefix "FW-WATCH " level warn
   }
 }
