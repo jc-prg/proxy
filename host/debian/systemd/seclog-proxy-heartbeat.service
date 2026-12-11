@@ -1,0 +1,15 @@
+[Unit]
+Description=Life signal of the proxy for seclog (one line in access.json)
+After=docker.service
+
+[Service]
+Type=oneshot
+# nginx answers 204 and logs the request to access.json - seclog counts it as liveness of the
+# source "proxy" (no request statistics, no event). Fails when nginx does not answer.
+ExecStart=/usr/bin/curl -4 -fsS -o /dev/null --max-time 10 -H "Host: seclog-heartbeat" http://127.0.0.1/.well-known/seclog-heartbeat
+# hardening
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

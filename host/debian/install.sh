@@ -7,6 +7,7 @@
 # - fail2ban with the jails from fail2ban/jail.d/seclog.local (log only: banaction = dummy)
 # - logrotate for the proxy logs
 # - timer that exports the fail2ban status for the dashboard (seclog-f2b-status), with heartbeat
+# - timer seclog-proxy-heartbeat: life signal of the proxy in access.json every 60 min
 # - P2: journal export for seclog (sshd, sudo, kernel FW-WATCH, heartbeat) -> host-journal.jsonl
 # - P2: FW-WATCH nftables table (log only) for connections to unexpected ports
 # - P2: /var/log/seclog/apps for app security logs (one dir per app, see concept doc 07)
@@ -46,15 +47,15 @@ mkdir -p /var/log/seclog/host /var/log/seclog/apps
 chown root:seclog /var/log/seclog /var/log/seclog/host /var/log/seclog/apps
 chmod 2750 /var/log/seclog /var/log/seclog/host /var/log/seclog/apps
 
-step "packages: fail2ban python3-systemd nftables"
-if ! dpkg -s fail2ban python3-systemd nftables >/dev/null 2>&1; then
+step "packages: fail2ban python3-systemd nftables curl"
+if ! dpkg -s fail2ban python3-systemd nftables curl >/dev/null 2>&1; then
   # a broken foreign repository (e.g. an outdated PPA) makes "apt-get update" fail - that must not
   # stop the installation; only a failed install of the packages below does
   if ! apt-get update -q; then
     echo "WARNING: apt-get update reported errors (see above) - trying to install with the available lists"
   fi
-  if ! apt-get install -y -q fail2ban python3-systemd nftables; then
-    echo "ERROR: could not install fail2ban python3-systemd nftables - fix the apt sources above and run again" >&2
+  if ! apt-get install -y -q fail2ban python3-systemd nftables curl; then
+    echo "ERROR: could not install fail2ban python3-systemd nftables curl - fix the apt sources above and run again" >&2
     exit 1
   fi
 else
@@ -97,7 +98,8 @@ install -m 0755 "$HERE/sbin/seclog-f2b-status" /usr/local/sbin/seclog-f2b-status
 install -d -m 0755 /etc/seclog
 install -m 0644 "$HERE/nftables/seclog-fw-watch.nft" /etc/seclog/seclog-fw-watch.nft
 install -m 0644 "$HERE/systemd/seclog-f2b-status.service" "$HERE/systemd/seclog-f2b-status.timer" \
-  "$HERE/systemd/seclog-journal.service" "$HERE/systemd/seclog-fw-watch.service" /etc/systemd/system/
+  "$HERE/systemd/seclog-journal.service" "$HERE/systemd/seclog-fw-watch.service" \
+  "$HERE/systemd/seclog-proxy-heartbeat.service" "$HERE/systemd/seclog-proxy-heartbeat.timer" /etc/systemd/system/
 systemctl daemon-reload
 
 step "start / reload fail2ban"
@@ -114,6 +116,9 @@ systemctl enable seclog-journal.service
 systemctl restart seclog-journal.service
 systemctl enable seclog-fw-watch.service
 systemctl restart seclog-fw-watch.service
+# the first heartbeat needs the proxy with the new 00-default.conf / nginx.conf (./create && ./start)
+systemctl enable --now seclog-proxy-heartbeat.timer
+systemctl start seclog-proxy-heartbeat.service || echo "WARNING: proxy heartbeat failed - is the proxy running with the current config? (./create && ./start)"
 
 step "status"
 fail2ban-client status
@@ -130,4 +135,5 @@ Done. Next steps:
     (or the fail2ban tab of the dashboard's Security view)
   - then switch to DOCKER-USER in $jail (see the comment there), fail2ban-client reload
   - P2 check: tail -2 /var/log/seclog/host/host-journal.jsonl  (a heartbeat every minute)
+  - proxy heartbeat: grep seclog-heartbeat $PROXY_DIR/log/access.json | tail -1  (one line every 60 min)
 INFO
